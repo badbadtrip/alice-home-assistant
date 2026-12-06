@@ -19,12 +19,12 @@ export const RelayPlayerRequestSchema = z.object({
 }).strict()
 
 export const RELAY_PLAYER_SERVICES: Record<z.infer<typeof RelayPlayerRequestSchema>['action'], string> = {
-  pause: 'media_pause',
-  resume: 'media_play',
   next: 'media_next_track',
+  pause: 'media_pause',
   previous: 'media_previous_track',
-  stop: 'media_stop',
-  restart: 'media_previous_track'
+  restart: 'media_previous_track',
+  resume: 'media_play',
+  stop: 'media_stop'
 }
 
 export async function readSpeakers (file = ''): Promise<Speaker[]> {

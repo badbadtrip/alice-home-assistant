@@ -170,7 +170,7 @@ def now_playing_state(value):
         result['sender'] = sender.strip()[:120]
     cover = value.get('cover')
     # The panel loads this address, so only a secure one or HA's own image proxy passes.
-    usable = isinstance(cover, str) and len(cover) <= 2048 and cover.startswith(('https://', '/api/media_player_proxy/'))
+    usable = isinstance(cover, str) and len(cover) <= 2048 and cover.startswith(('https://', '/api/media_player_proxy/', '/airplay/cover'))
     result['cover'] = cover if usable else None
     for key in ('position_ms', 'duration_ms'):
         item = value.get(key)
@@ -712,6 +712,14 @@ class Manager:
         timeline = [{key: item.get(key) for key in ('at', 'route', 'source', 'asr_ms', 'decide_ms', 'exec_ms', 'voice_ms', 'total_ms')}
                     for item in read('/timeline') or [] if isinstance(item, dict)]
         return {'timeline': timeline[-50:]}
+
+    def speaker_cover(self, speaker):
+        """Fetch current AirPlay cover bytes from the speaker bridge."""
+        data = self.bridge_get(speaker, '/airplay/cover', timeout=3, ssh_fallback=False)
+        if not data:
+            raise Error('Обложка не найдена.', 404)
+        content_type = 'image/png' if data.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg'
+        return content_type, data
 
     def diagnostics_zip(self):
         """Build a sanitized ZIP bundle with registry, activity, configs and logs."""
@@ -1808,6 +1816,8 @@ class Handler(BaseHTTPRequestHandler):
             return 200, ('application/zip', manager.diagnostics_zip())
         if len(path) == 4 and path[:2] == ['api', 'speakers'] and ID.fullmatch(path[2]) and path[3] == 'diagnostics' and method == 'GET':
             return 200, manager.diagnostics(manager.store.speaker(path[2]))
+        if len(path) == 4 and path[:2] == ['api', 'speakers'] and ID.fullmatch(path[2]) and path[3] == 'cover' and method == 'GET':
+            return 200, manager.speaker_cover(manager.store.speaker(path[2]))
         if len(path) == 4 and path[:2] == ['api', 'speakers'] and ID.fullmatch(path[2]) and path[3] == 'dictionary' and method == 'GET':
             return 200, manager._hf_request('/dictionary', manager.store.speaker(path[2]))
         if path == ['api', 'dictionary', 'alias'] and method == 'POST':

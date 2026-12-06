@@ -795,6 +795,7 @@ class DiagnosticsZipTests(unittest.TestCase):
         import service
 
         self.assertEqual(proxy.allowed_path('/api/diagnostics.zip', 'GET'), '/api/diagnostics.zip')
+        self.assertEqual(proxy.allowed_path('/api/speakers/midi-1/cover', 'GET'), '/api/speakers/midi-1/cover')
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
             (state_dir / 'app.log').write_text(

@@ -30,7 +30,7 @@ def allowed_path(raw, method):
     if decoded != parsed.path:
         return None
     routes = {
-        'GET': [r'/api/music-assistant', r'/api/music', r'/api/inventory', r'/api/access', r'/api/setup', r'/api/diagnostics\.zip', r'/api/speakers', r'/api/speakers-wait/\d{1,12}', r'/api/assignments', r'/api/activity', r'/api/metrics', r'/api/look', r'/api/phrases', r'/api/jobs/' + SPEAKER_ID, r'/api/speakers/' + SPEAKER_ID + r'/dictionary', r'/api/speakers/' + SPEAKER_ID + r'/diagnostics'],
+        'GET': [r'/api/music-assistant', r'/api/music', r'/api/inventory', r'/api/access', r'/api/setup', r'/api/diagnostics\.zip', r'/api/speakers', r'/api/speakers-wait/\d{1,12}', r'/api/assignments', r'/api/activity', r'/api/metrics', r'/api/look', r'/api/phrases', r'/api/jobs/' + SPEAKER_ID, r'/api/speakers/' + SPEAKER_ID + r'/dictionary', r'/api/speakers/' + SPEAKER_ID + r'/diagnostics', r'/api/speakers/' + SPEAKER_ID + r'/cover'],
         'POST': [r'/api/auto-update', r'/api/ai-check', r'/api/speakers', r'/api/phrase-check', r'/api/dictionary/alias', r'/api/speakers/' + SPEAKER_ID + r'/(?:file-read|file-write|console|volume|airplay|ytm|player|ai|fingerprint|trust|check|install|adopt|reboot|confirm|rollback|restart|configure)'],
         'PATCH': [r'/api/speakers/' + SPEAKER_ID],
         'DELETE': [r'/api/speakers/' + SPEAKER_ID],
@@ -97,6 +97,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(502, {'error': 'Ответ менеджера слишком большой.'})
             if path == '/api/diagnostics.zip' and response.status == 200 and response.getheader('Content-Type', '').startswith('application/zip'):
                 return self.reply(200, raw, content_type='application/zip', extra_headers={'Content-Disposition': 'attachment; filename="alice-diagnostics.zip"'})
+            resp_ct = response.getheader('Content-Type', '')
+            if response.status == 200 and resp_ct.startswith('image/') and path.endswith('/cover'):
+                return self.reply(200, raw, content_type=resp_ct, extra_headers={'Cache-Control': 'private, max-age=300'})
             # Only valid JSON is returned to HA, never raw upstream error pages.
             try:
                 json.loads(raw)

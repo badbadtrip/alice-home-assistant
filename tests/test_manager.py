@@ -869,7 +869,7 @@ class UserspaceAbiAndModelTests(unittest.TestCase):
         self.assertEqual(service.normalize_speaker_model('cucumber')['profile'], 'midi')
         self.assertEqual(service.normalize_speaker_model('yandexstation_2')['model'], 'max')
 
-    def test_check_rejects_armhf_userspace_even_on_aarch64_kernel(self):
+    def test_check_records_armhf_userspace_on_aarch64_kernel(self):
         import base64
         import tempfile
         import service
@@ -877,10 +877,11 @@ class UserspaceAbiAndModelTests(unittest.TestCase):
         armhf_b64 = base64.b64encode(b'\x7fELF\x01\x01\x01' + b'\x00' * 11 + b'\x28\x00').decode('ascii')
         with tempfile.TemporaryDirectory() as tmp:
             manager = service.Manager({'state_dir': tmp, 'ha_url': 'http://127.0.0.1:8123', 'ha_origin': 'http://127.0.0.1:8123'})
-            manager.ssh = lambda _s, _cmd: f'0\naarch64\nbridge_absent\nelf:{armhf_b64}\nmodel:yandexmidi\n'.encode()
-            with self.assertRaises(service.Error) as ctx:
-                manager._check({'id': 's1'}, {})
-            self.assertIn('armhf', str(ctx.exception))
+            service.atomic_json(Path(tmp) / 'speakers.json', [{'id': 's1', 'name': 'MIDI', 'area': 'Комната', 'host': '192.168.1.59'}])
+            manager.ssh = lambda _s, _cmd: f'0\naarch64\nbridge_absent\nelf:{armhf_b64}\nmodel:cucumber\n'.encode()
+            res = manager._check({'id': 's1'}, {})
+            self.assertEqual(res['userspace_abi'], 'armhf')
+            self.assertEqual(res['device_model']['model'], 'midi')
 
     def test_restart_maind_kills_and_waits_for_respawn(self):
         import tempfile

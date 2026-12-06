@@ -1158,8 +1158,8 @@ class Manager:
                     userspace_abi = detected
             elif line.startswith('model:') and line[6:].strip():
                 device_model = normalize_speaker_model(line[6:].strip())
-        if userspace_abi != 'aarch64':
-            raise Error(f'Userspace колонки имеет архитектуру {userspace_abi}, поддерживается только aarch64.', 409)
+        if userspace_abi not in ('aarch64', 'armhf'):
+            raise Error(f'Userspace колонки имеет неподдерживаемую архитектуру {userspace_abi}.', 409)
         present = 'bridge_present' in result
         health = None
         if present:

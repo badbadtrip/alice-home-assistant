@@ -1592,6 +1592,7 @@ button:active:not(:disabled){transform:scale(.97)}
       const localAction=localPlayer?(now.status==='paused'?'resume':'pause'):null;
       const action=localAction??(media.state?.state==='playing'&&media.can(1)?'media_pause':media.state?.state==='paused'&&media.can(16384)?'media_play':media.can(4096)?'media_stop':media.can(1)?'media_pause':media.can(16384)?'media_play':null);
       const labels={pause:'Пауза',resume:'Продолжить',media_stop:'Стоп',media_pause:'Пауза',media_play:'Воспроизвести'},glyphs={pause:'pause',resume:'play',media_stop:'stop',media_pause:'pause',media_play:'play'};
+      const attrs=media.state?.attributes??{},title=['playing','paused'].includes(media.state?.state)?[attrs.media_title,attrs.media_artist].filter(Boolean).join(' · '):'';
       const canSpeak=media.can(512)&&media.yandex&&!this._speakersStale,manager=this._managerError||this._speakersStale?'disabled':'';
       const tool=(action,name,label,attrs)=>`<button type="button" class="tool" data-action="${action}" data-id="${id}" title="${escape(label)}" ${attrs}>${icon(name)}<span>${label}</span></button>`,transport=(service,disabled,isLocal=false)=>`<button type="button" class="icon" data-action="${isLocal?'player':'media'}" ${isLocal?`data-player="${service??''}"`:`data-service="${service??''}"`} data-id="${id}" aria-label="${labels[service]??'Медиа недоступно'}" title="${labels[service]??'Медиа недоступно'}" ${disabled?'disabled':''}>${icon(glyphs[service]??'play')}</button>`;
       const note=this._stationMessages[s.id]??'';

@@ -1,5 +1,9 @@
 # 0.2.1 — проверка исходников после загрузки из Git
 
+## 0.70.11 — управление громкостью и плеером в UI без зависимости от `media_entity`
+
+- В карточке колонки [alice-voice-card.js](alice/ui/alice-voice-card.js) ползунок громкости и управление AirPlay/Music Assistant больше не блокируются при недоступном или невыбранном `media_entity` (`yandex_station`), если мост на колонке онлайн (`volume_push`).
+
 ## 0.70.10 — увеличение лимита RTSP-тела для обложек AirPlay
 
 - В `station-airplay` увеличен лимит `rtspMaxContentLength` с 128 КБ до 2 МБ (и кэш обложки в RAM до 1 МБ), чтобы обложки треков от iPhone/Mac в `SET_PARAMETER` не обрывали RTSP-соединение AirPlay.

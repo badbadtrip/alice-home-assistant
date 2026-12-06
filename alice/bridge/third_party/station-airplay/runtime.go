@@ -167,7 +167,19 @@ func (s *protocolService) Status() Status {
 	connected, playing := s.player.PlaybackState()
 	paused := s.pausedSender()
 	connected = connected || paused != nil
-	return Status{Name: s.settings.name, Address: s.control.Addr().String(), Connected: connected, Playing: playing, VolumeDB: s.player.Volume()}
+	st := Status{Name: s.settings.name, Address: s.control.Addr().String(), Connected: connected, Playing: playing, VolumeDB: s.player.Volume()}
+	if connected {
+		meta := s.player.Metadata()
+		st.Title, st.Artist, st.Album = meta.Title, meta.Artist, meta.Album
+		st.Sender = meta.Sender
+		st.CoverType, st.CoverHash = meta.CoverType, meta.CoverHash
+		st.PositionMS, st.DurationMS = meta.PositionMS, meta.DurationMS
+	}
+	return st
+}
+
+func (s *protocolService) Cover() (string, []byte) {
+	return s.player.Cover()
 }
 
 func (s *protocolService) Serve(ctx context.Context) error {

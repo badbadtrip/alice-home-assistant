@@ -125,6 +125,16 @@ func (f *Functions) Relay(ctx context.Context, room, message string) error {
 	return f.request(ctx, http.MethodPost, "/relay", map[string]string{"room": room, "message": message}, &done)
 }
 
+// RelayPlayer sends a playback control action to the speaker of another room.
+func (f *Functions) RelayPlayer(ctx context.Context, room, action string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var done struct {
+		OK bool `json:"ok"`
+	}
+	return f.request(ctx, http.MethodPost, "/relay-player", map[string]string{"room": room, "action": action}, &done)
+}
+
 // ReportState tells the server what this speaker plays and how it is doing.
 func (f *Functions) ReportState(ctx context.Context, state map[string]any) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

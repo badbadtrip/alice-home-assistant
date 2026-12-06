@@ -95,6 +95,8 @@ type Native struct {
 	tts              map[string]*nativeRequest
 	streams          map[uint32]*nativeRequest
 	blocked          map[uint32]*nativeRequest
+	listenTurn       string
+	stopListenAbort  context.CancelFunc
 	wg               sync.WaitGroup
 	OnRoute          func(id, route string)
 	GateText         bool
@@ -111,6 +113,7 @@ func NewNative(ctx context.Context, up, down Sender, resolver Resolver) *Native 
 func (n *Native) Close() {
 	n.cancel()
 	n.mu.Lock()
+	n.abortListenTurnLocked(n.listenTurn)
 	for _, p := range n.requests {
 		p.canceled = true
 		p.cancel()
@@ -121,7 +124,7 @@ func (n *Native) Close() {
 }
 func (n *Native) Client(ctx context.Context, k websocket.MessageType, data []byte) error {
 	f := wire.Decode(data, wire.ClientToServer)
-	if n.VoiceCues != nil && n.micFrame(f, data) {
+	if n.micFrame(f, data) {
 		return nil
 	}
 	if f.Client == nil || f.Client.GetEvent() == nil {
@@ -202,6 +205,7 @@ func (n *Native) Client(ctx context.Context, k websocket.MessageType, data []byt
 			defer n.mu.Unlock()
 			p.canceled = true
 			p.cancel()
+			n.abortListenTurnLocked(p.id)
 			delete(n.requests, p.id)
 			if n.microphones[uint32(p.header.GetStreamId())] == p {
 				delete(n.microphones, uint32(p.header.GetStreamId()))
@@ -262,6 +266,7 @@ func (n *Native) Client(ctx context.Context, k websocket.MessageType, data []byt
 		if p != nil {
 			p.canceled = true
 			p.cancel()
+			n.abortListenTurnLocked(p.id)
 			ttsID = p.ttsID
 		}
 		n.mu.Unlock()
@@ -380,9 +385,11 @@ func (n *Native) Server(ctx context.Context, k websocket.MessageType, data []byt
 					return nil
 				}
 				end := p.audio.finish()
-				if err := n.down(ctx, k, append(binary.BigEndian.AppendUint32(nil, p.audioStream), end...)); err != nil {
-					n.mu.Unlock()
-					return err
+				if len(end) > 0 {
+					if err := n.down(ctx, k, append(binary.BigEndian.AppendUint32(nil, p.audioStream), end...)); err != nil {
+						n.mu.Unlock()
+						return err
+					}
 				}
 				sc.StreamId = int64(p.audioStream)
 			}
@@ -725,6 +732,13 @@ func (n *Native) reply(p *nativeRequest, text string) error {
 	answer := &response.TAliceResponseProto{Header: &response.TAliceResponseProto_THeader{RequestId: new(requestID), ResponseId: new(newID()), DialogId: new(p.request.GetHeader().GetDialogId()), SequenceNumber: new(p.request.GetHeader().GetSequenceNumber())}, VoiceResponse: &response.TAliceResponseProto_TVoiceResponse{OutputSpeech: &response.TAliceResponseProto_TVoiceResponse_TOutputSpeech{Text: new(text)}, HasVoiceResponse: true}, Response: &response.TAliceResponseProto_TResponse{Cards: []*response.TAliceResponseProto_TResponse_TCard{{Type: "simple_text", Text: new(text), CardId: new(newID())}}}}
 	silentPlayback := n.hasSilentPlayback(p) || (text == "" && (n.hasQueuedSuccess(p) || p.route == "playback"))
 	answer.VoiceResponse.ShouldListen = n.ShouldListen && !silentPlayback
+	n.mu.Lock()
+	if answer.VoiceResponse.ShouldListen && !p.canceled {
+		n.startListenTurnLocked(p.id)
+	} else {
+		n.abortListenTurnLocked(p.id)
+	}
+	n.mu.Unlock()
 	if silentPlayback {
 		answer.VoiceResponse.HasVoiceResponse = false
 		answer.VoiceResponse.OutputSpeech.Text = new("")
@@ -771,6 +785,30 @@ func (n *Native) synthesize(p *nativeRequest, text string) error {
 	}
 	return n.up(p.ctx, websocket.MessageBinary, b)
 }
+func (n *Native) startListenTurnLocked(requestID string) {
+	if requestID == "" {
+		return
+	}
+	if n.listenTurn != "" && n.listenTurn != requestID && n.stopListenAbort != nil {
+		n.stopListenAbort()
+	}
+	_, cancel := context.WithCancel(n.ctx)
+	n.listenTurn = requestID
+	n.stopListenAbort = cancel
+}
+
+func (n *Native) abortListenTurnLocked(requestID string) bool {
+	if requestID == "" || n.listenTurn != requestID {
+		return false
+	}
+	if n.stopListenAbort != nil {
+		n.stopListenAbort()
+	}
+	n.listenTurn = ""
+	n.stopListenAbort = nil
+	return true
+}
+
 func requestTag(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return fmt.Sprintf("%x", sum[:4])

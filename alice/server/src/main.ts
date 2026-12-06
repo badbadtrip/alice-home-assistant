@@ -22,7 +22,7 @@ import { MusicSettingsSchema, readMusicSettings, speakerSource, writeMusicSettin
 import { bridgePhrases, BUILTIN, keptRules, phraseRules, PhrasesSchema, ruleList } from './phrases'
 import { previewCommand } from './preview'
 import { callReadTool, READ_TOOLS } from './read-tools'
-import { readSpeakers, RelayRequestSchema, relayRooms, relaySpeaker, relayText } from './relay'
+import { readSpeakers, RELAY_PLAYER_SERVICES, RelayPlayerRequestSchema, RelayRequestSchema, relayRooms, relaySpeaker, relayText } from './relay'
 import { addSendspinRoutes } from './sendspin'
 import { isSpeakerAllowed, speakerDevices } from './speaker-access'
 
@@ -300,6 +300,18 @@ function startHttpServer (homeAssistant: HomeAssistantApi,
         entity_id: speaker.media_entity,
         media_content_id: relayText(intro, parsed.data.message),
         media_content_type: 'text'
+      })
+      response.json({ ok: true })
+    } catch { response.status(502).json({ error: 'Speaker did not answer' }) }
+  })
+  app.post('/relay-player', async (request, response) => {
+    const parsed = RelayPlayerRequestSchema.safeParse(request.body)
+    if (!parsed.success) { response.status(400).json({ error: 'Invalid relay player command' }); return }
+    const speaker = relaySpeaker(await readSpeakers(process.env.ALICE_SPEAKERS_PATH), parsed.data.room)
+    if (!speaker) { response.status(404).json({ error: 'Unknown room' }); return }
+    try {
+      await homeAssistant.callService('media_player', RELAY_PLAYER_SERVICES[parsed.data.action], {
+        entity_id: speaker.media_entity
       })
       response.json({ ok: true })
     } catch { response.status(502).json({ error: 'Speaker did not answer' }) }

@@ -25,6 +25,7 @@ type Info struct {
 	Title      string `json:"title,omitzero"`
 	Artist     string `json:"artist,omitzero"`
 	Album      string `json:"album,omitzero"`
+	Sender     string `json:"sender,omitzero"`
 	Cover      string `json:"cover,omitzero"`
 	PositionMS int64  `json:"position_ms,omitzero"`
 	DurationMS int64  `json:"duration_ms,omitzero"`

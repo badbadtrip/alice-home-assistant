@@ -30,7 +30,7 @@ def allowed_path(raw, method):
     if decoded != parsed.path:
         return None
     routes = {
-        'GET': [r'/api/music-assistant', r'/api/music', r'/api/inventory', r'/api/access', r'/api/setup', r'/api/speakers', r'/api/speakers-wait/\d{1,12}', r'/api/assignments', r'/api/activity', r'/api/metrics', r'/api/look', r'/api/phrases', r'/api/jobs/' + SPEAKER_ID, r'/api/speakers/' + SPEAKER_ID + r'/dictionary', r'/api/speakers/' + SPEAKER_ID + r'/diagnostics'],
+        'GET': [r'/api/music-assistant', r'/api/music', r'/api/inventory', r'/api/access', r'/api/setup', r'/api/diagnostics\.zip', r'/api/speakers', r'/api/speakers-wait/\d{1,12}', r'/api/assignments', r'/api/activity', r'/api/metrics', r'/api/look', r'/api/phrases', r'/api/jobs/' + SPEAKER_ID, r'/api/speakers/' + SPEAKER_ID + r'/dictionary', r'/api/speakers/' + SPEAKER_ID + r'/diagnostics'],
         'POST': [r'/api/auto-update', r'/api/ai-check', r'/api/speakers', r'/api/phrase-check', r'/api/dictionary/alias', r'/api/speakers/' + SPEAKER_ID + r'/(?:file-read|file-write|console|volume|airplay|ytm|player|ai|fingerprint|trust|check|install|adopt|reboot|confirm|rollback|restart|configure)'],
         'PATCH': [r'/api/speakers/' + SPEAKER_ID],
         'DELETE': [r'/api/speakers/' + SPEAKER_ID],
@@ -49,10 +49,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def reply(self, status, payload, content_type='application/json; charset=utf-8'):
+    def reply(self, status, payload, content_type='application/json; charset=utf-8', extra_headers=None):
         body = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header('Content-Type', content_type)
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
@@ -93,6 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             raw = response.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
                 return self.reply(502, {'error': 'Ответ менеджера слишком большой.'})
+            if path == '/api/diagnostics.zip' and response.status == 200 and response.getheader('Content-Type', '').startswith('application/zip'):
+                return self.reply(200, raw, content_type='application/zip', extra_headers={'Content-Disposition': 'attachment; filename="alice-diagnostics.zip"'})
             # Only valid JSON is returned to HA, never raw upstream error pages.
             try:
                 json.loads(raw)

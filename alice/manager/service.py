@@ -2,6 +2,7 @@
 """Private LAN speaker manager with authenticated administrator maintenance tools."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import base64
 import hashlib
 import gzip
@@ -19,6 +20,7 @@ import sys
 import tarfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 from http.client import HTTPException
@@ -31,6 +33,81 @@ STARTUP_FILES = ('start.sh', 'supervise.sh', 'rollback-bind.sh', 'S98quasarbridg
 ENTITY = re.compile(r'^(automation|script)\.[a-z0-9_]+$')
 MEDIA_ENTITY = re.compile(r'^media_player\.[a-z0-9_]+$')
 ID = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
+SPEAKER_MODELS = {
+    'yandexmidi': {'model': 'station_2', 'label': 'Яндекс Станция 2', 'profile': 'default'},
+    'cucumber': {'model': 'midi', 'label': 'Яндекс Станция Миди', 'profile': 'midi'},
+    'yandexstation_2': {'model': 'max', 'label': 'Яндекс Станция Макс', 'profile': 'default'},
+    'yandexmini': {'model': 'mini', 'label': 'Яндекс Станция Мини', 'profile': 'default'},
+    'yandexmini_2': {'model': 'mini_2', 'label': 'Яндекс Станция Мини 2', 'profile': 'default'},
+    'yandexmicro': {'model': 'lite', 'label': 'Яндекс Станция Лайт', 'profile': 'default'},
+    'chiron': {'model': 'lite_2', 'label': 'Яндекс Станция Лайт 2', 'profile': 'default'},
+}
+
+
+def detect_userspace_abi(elf_header):
+    """Identify userspace ELF ABI from the first bytes of a target shared library."""
+    if not isinstance(elf_header, (bytes, bytearray)) or len(elf_header) < 20 or elf_header[:4] != b'\x7fELF':
+        return None
+    ei_class = elf_header[4]
+    e_machine = int.from_bytes(elf_header[18:20], 'little')
+    if ei_class == 2 and e_machine == 0xb7:
+        return 'aarch64'
+    if ei_class == 1 and e_machine == 0x28:
+        return 'armhf'
+    return f'elf-class-{ei_class}-machine-{e_machine}'
+
+
+def normalize_speaker_model(raw_model):
+    """Map firmware model codenames (yandexmidi vs cucumber vs yandexstation_2) to canonical info."""
+    key = str(raw_model or '').strip().lower()
+    if key in SPEAKER_MODELS:
+        return {'raw': key, **SPEAKER_MODELS[key]}
+    return {'raw': key, 'model': key or 'unknown', 'label': raw_model or 'Неизвестная модель', 'profile': 'default'}
+SENSITIVE_DIAGNOSTIC_KEYS = (
+    'token', 'api_key', 'apikey', 'password', 'passwd', 'secret',
+    'authorization', 'cookie', 'wifi_hash', 'glagol', 'certificate',
+    'private_key', 'ssh_key',
+)
+_QUERY_SECRET_RE = re.compile(
+    r'(?i)([?&](?:token|api_key|apikey|password|passwd|secret|authorization|cookie|wifi_hash|glagol|certificate)=)([^&#\s"\']+)'
+)
+_BEARER_SECRET_RE = re.compile(r'(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}')
+_PEM_KEY_RE = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----')
+_LOG_KV_SECRET_RE = re.compile(
+    r'(?i)(["\']?(?:token|api_key|apikey|password|passwd|secret|authorization|cookie|wifi_hash|glagol|certificate)["\']?\s*[:=]\s*["\']?)([^"\',\s}\]]+)'
+)
+
+
+def _is_sensitive_key(key):
+    lowered = str(key).lower()
+    return any(marker in lowered for marker in SENSITIVE_DIAGNOSTIC_KEYS)
+
+
+def _sanitize_string(value):
+    cleaned = _PEM_KEY_RE.sub('[REDACTED PRIVATE KEY]', value)
+    cleaned = _QUERY_SECRET_RE.sub(r'\1[REDACTED]', cleaned)
+    cleaned = _BEARER_SECRET_RE.sub(r'\1 [REDACTED]', cleaned)
+    cleaned = _LOG_KV_SECRET_RE.sub(r'\1[REDACTED]', cleaned)
+    return cleaned
+
+
+def sanitize_diagnostics(value):
+    """Recursively mask tokens, keys, passwords, cookies and certificates."""
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            if _is_sensitive_key(key):
+                sanitized[key] = '[REDACTED]' if item not in (None, '', [], {}) else item
+            else:
+                sanitized[key] = sanitize_diagnostics(item)
+        return sanitized
+    if isinstance(value, list):
+        return [sanitize_diagnostics(item) for item in value]
+    if isinstance(value, tuple):
+        return [sanitize_diagnostics(item) for item in value]
+    if isinstance(value, str):
+        return _sanitize_string(value)
+    return value
 def airplay_state(value):
     if not isinstance(value, dict):
         return None
@@ -88,6 +165,9 @@ def now_playing_state(value):
     for key in ('title', 'artist', 'album'):
         item = value.get(key)
         result[key] = (item.strip()[:300] or None) if isinstance(item, str) else None
+    sender = value.get('sender')
+    if isinstance(sender, str) and sender.strip():
+        result['sender'] = sender.strip()[:120]
     cover = value.get('cover')
     # The panel loads this address, so only a secure one or HA's own image proxy passes.
     usable = isinstance(cover, str) and len(cover) <= 2048 and cover.startswith(('https://', '/api/media_player_proxy/'))
@@ -633,6 +713,80 @@ class Manager:
                     for item in read('/timeline') or [] if isinstance(item, dict)]
         return {'timeline': timeline[-50:]}
 
+    def diagnostics_zip(self):
+        """Build a sanitized ZIP bundle with registry, activity, configs and logs."""
+        files = {}
+
+        def add_json(name, data):
+            files[name] = json.dumps(sanitize_diagnostics(data), ensure_ascii=False, indent=2).encode('utf-8')
+
+        speakers = self.store.read('speakers.json')
+        with self.connection_lock:
+            connections = {key: dict(value.get('value', {})) for key, value in self.connections.items()}
+        speaker_rows = []
+        for speaker in speakers:
+            row = dict(speaker)
+            row['connection'] = connections.get(speaker.get('id'), {})
+            speaker_rows.append(row)
+        add_json('speakers.json', speaker_rows)
+        add_json('manager_config.json', self.config)
+        add_json('metrics_history.json', self.metrics_history())
+
+        errors = {}
+        try:
+            add_json('activity.json', self._hf_request('/activity'))
+        except Exception as exc:
+            errors['activity'] = _sanitize_string(str(exc))
+
+        for speaker in speakers:
+            sid = speaker.get('id')
+            if not sid:
+                continue
+            conn = connections.get(sid, {})
+            if conn.get('status') != 'online':
+                continue
+            try:
+                add_json(f'speakers/{sid}/timeline.json', self.diagnostics(speaker))
+            except Exception as exc:
+                errors[f'{sid}:timeline'] = _sanitize_string(str(exc))
+            for endpoint in ('/config', '/status'):
+                try:
+                    raw_cfg = self.bridge_get(speaker, endpoint, timeout=3, ssh_fallback=False)
+                    parsed_cfg = json.loads(raw_cfg)
+                    add_json(f'speakers/{sid}/bridge_{endpoint.strip("/")}.json', parsed_cfg)
+                    break
+                except Exception:
+                    continue
+
+        log_dirs = []
+        for candidate in (self.store.directory, self.store.directory.parent):
+            if candidate and candidate.is_dir() and candidate not in log_dirs:
+                log_dirs.append(candidate)
+        for directory in log_dirs:
+            for log_path in sorted(directory.glob('*.log')):
+                try:
+                    raw_bytes = log_path.read_bytes()[-200_000:]
+                    text_log = raw_bytes.decode('utf-8', errors='replace')
+                    files[f'logs/{log_path.name}'] = _sanitize_string(text_log).encode('utf-8')
+                except OSError:
+                    continue
+
+        if errors:
+            add_json('collection_errors.json', errors)
+
+        manifest = {
+            'generated_at': datetime.now(timezone.utc).isoformat(),
+            'speakers_count': len(speakers),
+            'files': sorted(files.keys()),
+        }
+        add_json('manifest.json', manifest)
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(files.keys()):
+                archive.writestr(name, files[name])
+        return buffer.getvalue()
+
     def metrics_history(self):
         known = {speaker['id'] for speaker in self.store.read('speakers.json')}
         with self.history_lock:
@@ -666,10 +820,12 @@ class Manager:
                 raise Error('Идентификатор моста не совпадает с зарегистрированной колонкой.', 409)
             count = health.get('voice_phrase_count')
             revision = health.get('voice_phrase_revision')
+            sleep_until = health.get('sleep_until')
             value.update(status='online', last_seen=int(time.time()), error=None,
                          speaker_id=speaker['id'], volume_push=health.get('volume_push') is True, airplay=airplay_state(health.get('airplay')),
                          music_assistant=music_assistant_state(health.get('music_assistant')),
                          now_playing=self._now_playing(speaker, health.get('now_playing')),
+                         sleep_until=sleep_until if type(sleep_until) is int and sleep_until > 0 else None,
                          volume=volume_state(health.get('volume')), alice_state=health.get('alice_state') if health.get('alice_state') in ('idle', 'listening', 'thinking', 'speaking') else None,
                          voice_phrase_count=count if type(count) is int and 0 <= count <= 100000 else None,
                          voice_phrase_revision=revision if isinstance(revision, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', revision) else None,
@@ -978,9 +1134,32 @@ class Manager:
                     self.jobs.pop(key, None)
 
     def _check(self, speaker, job):
-        result = self.ssh(speaker, 'id -u; uname -m; if test -e ' + DEVICE + '; then echo bridge_present; else echo bridge_absent; fi').decode().splitlines()
+        check_cmd = (
+            'id -u; uname -m; '
+            'if test -e ' + DEVICE + '; then echo bridge_present; else echo bridge_absent; fi; '
+            'for lib in /usr/lib/libasound.so.2 /lib/libasound.so.2 /usr/lib/libquasar_gstreamer.so /system/lib/libasound.so.2; do '
+            'if test -r "$lib"; then echo "elf:$(dd if="$lib" bs=1 count=20 2>/dev/null | base64 | tr -d "\\n")"; break; fi; '
+            'done; '
+            'if test -r /etc/model; then echo "model:$(cat /etc/model 2>/dev/null | tr -d "\\r\\n")"; fi'
+        )
+        result = self.ssh(speaker, check_cmd).decode().splitlines()
         if result[:2] != ['0', 'aarch64']:
             raise Error('Поддерживаются только колонки с root SSH и архитектурой aarch64.', 409)
+        userspace_abi = 'aarch64'
+        device_model = None
+        for line in result[2:]:
+            if line.startswith('elf:'):
+                try:
+                    header = base64.b64decode(line[4:].encode('ascii'))
+                except Exception:
+                    header = b''
+                detected = detect_userspace_abi(header)
+                if detected:
+                    userspace_abi = detected
+            elif line.startswith('model:') and line[6:].strip():
+                device_model = normalize_speaker_model(line[6:].strip())
+        if userspace_abi != 'aarch64':
+            raise Error(f'Userspace колонки имеет архитектуру {userspace_abi}, поддерживается только aarch64.', 409)
         present = 'bridge_present' in result
         health = None
         if present:
@@ -988,10 +1167,13 @@ class Manager:
                 health = json.loads(self.bridge_get(speaker, '/healthz'))
             except (Error, ValueError):
                 pass
-        result = {'root': True, 'architecture': 'aarch64', 'bridge_present': present,
+        result = {'root': True, 'architecture': 'aarch64', 'userspace_abi': userspace_abi,
+                  'bridge_present': present,
                   'bridge_healthy': bool(health and health.get('status') == 'ok'),
                   'voice_phrase_count': health.get('voice_phrase_count') if health else None,
                   'checked_at': int(time.time())}
+        if device_model:
+            result['device_model'] = device_model
         self.store.metadata(speaker['id'], last_check=result)
         return result
 
@@ -1071,7 +1253,7 @@ class Manager:
         os.chmod(backup / 'original.cfg', 0o600)
         atomic_json(backup / 'receipt.json', {'speaker_id': speaker['id'], 'job_id': job['id'], 'manifest': manifest, 'created_at': int(time.time())})
         job['stage'] = 'Загрузка моста и проверка файлов'
-        self.ssh(speaker, 'umask 077; mkdir ' + DEVICE + ' && tar -C ' + DEVICE + ' -xf -', archive, timeout=120)
+        self.ssh(speaker, 'umask 077; mkdir ' + DEVICE + ' && tar -C ' + DEVICE + ' -xf - && sync', archive, timeout=120)
         readback = self.ssh(speaker, 'cd ' + DEVICE + ' && sha256sum ' + ' '.join(manifest)).decode()
         observed = {row.split(None, 1)[1].strip().lstrip('*'): row.split(None, 1)[0] for row in readback.splitlines()}
         if observed != manifest:
@@ -1168,9 +1350,32 @@ class Manager:
             raise Error('Мост не подтвердил новую комнату.', 502)
         return health
 
+    def _restart_maind(self, speaker, timeout=15):
+        """Force maind to reopen uniproxy/bridge socket without full device reboot."""
+        pids = self.ssh(speaker, 'pidof maind || true').decode().split()
+        valid_pids = []
+        for pid in pids:
+            if not pid.isdecimal():
+                continue
+            cmdline = self.ssh(speaker, 'cat /proc/' + pid + '/cmdline 2>/dev/null || true').split(b'\0')[0]
+            if b'maind' in cmdline:
+                valid_pids.append(pid)
+        if not valid_pids:
+            return False
+        self.ssh(speaker, 'kill ' + ' '.join(valid_pids))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            current = [p for p in self.ssh(speaker, 'pidof maind || true').decode().split() if p.isdecimal()]
+            if current and set(current) != set(valid_pids):
+                return True
+            time.sleep(0.5)
+        raise Error('Процесс maind не перезапустился после смены прокси.', 502)
+
     def _restart(self, speaker, job):
         job['stage'] = 'Перезапуск моста'
         self._restart_process(speaker)
+        if job.get('reconnect_maind'):
+            self._restart_maind(speaker)
         self._verified_health(speaker)
         self._monitor_speaker(speaker)
         return {'state': 'ready', 'message': 'Мост перезапущен и проверен.'}
@@ -1191,7 +1396,7 @@ class Manager:
         except Error:
             self.ssh(speaker, 'rm -f ' + stage)
             raise
-        self.ssh(speaker, 'cp -p ' + DEVICE + '/runtime.env ' + backup + ' && mv ' + stage + ' ' + DEVICE + '/runtime.env')
+        self.ssh(speaker, 'cp -p ' + DEVICE + '/runtime.env ' + backup + ' && mv ' + stage + ' ' + DEVICE + '/runtime.env && sync')
         try:
             job['stage'] = 'Применение комнаты и проверка моста'
             self._restart_process(speaker)
@@ -1221,7 +1426,7 @@ class Manager:
         except Error:
             self.ssh(speaker, 'rm -f ' + stage)
             raise
-        self.ssh(speaker, 'cp -p ' + DEVICE + '/runtime.env ' + backup + ' && mv ' + stage + ' ' + DEVICE + '/runtime.env')
+        self.ssh(speaker, 'cp -p ' + DEVICE + '/runtime.env ' + backup + ' && mv ' + stage + ' ' + DEVICE + '/runtime.env && sync')
         try:
             job['stage'] = 'Применение AI и проверка моста'
             self._restart_process(speaker)
@@ -1319,7 +1524,7 @@ class Manager:
         if adoption is not None:
             self.store.metadata(speaker['id'], install=pending)
         try:
-            self.ssh(speaker, 'mv ' + DEVICE + '/bin/quasar-bridge' + suffix + ' ' + DEVICE + '/bin/quasar-bridge && mv ' + DEVICE + '/runtime.env' + suffix + ' ' + DEVICE + '/runtime.env')
+            self.ssh(speaker, 'mv ' + DEVICE + '/bin/quasar-bridge' + suffix + ' ' + DEVICE + '/bin/quasar-bridge && mv ' + DEVICE + '/runtime.env' + suffix + ' ' + DEVICE + '/runtime.env && sync')
             self._restart_process(speaker)
             health = (time.sleep(5), json.loads(self.bridge_get(speaker, '/healthz', timeout=15)))[1]
             if health.get('status') != 'ok' or health.get('speaker_id') != speaker['id']:
@@ -1522,13 +1727,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, status, value):
         data = json.dumps(value, ensure_ascii=False).encode()
+        self.send_bytes(status, 'application/json; charset=utf-8', data)
+
+    def send_bytes(self, status, content_type, data, filename=None):
         self.send_response(status)
         origin = self.headers.get('Origin')
         if origin == self.server.manager.config['ha_origin']:
             self.send_header('Access-Control-Allow-Origin', origin)
         self.send_header('Vary', 'Origin')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Type', content_type)
+        if filename:
+            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -1567,7 +1777,10 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError, UnicodeDecodeError):
                     raise Error('Некорректный JSON запроса.') from None
             status, result = self.route(manager, path, payload)
-            self.send(status, result)
+            if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str) and isinstance(result[1], (bytes, bytearray)):
+                self.send_bytes(status, result[0], bytes(result[1]), 'alice-diagnostics.zip')
+            else:
+                self.send(status, result)
         except Error as error:
             self.send(error.status, {'error': str(error)})
         except Exception:
@@ -1585,6 +1798,8 @@ class Handler(BaseHTTPRequestHandler):
             return 200, station(manager, path[2], path[3], payload)
         if path == ['api', 'setup'] and method == 'GET':
             return 200, manager.setup()
+        if path == ['api', 'diagnostics.zip'] and method == 'GET':
+            return 200, ('application/zip', manager.diagnostics_zip())
         if len(path) == 4 and path[:2] == ['api', 'speakers'] and ID.fullmatch(path[2]) and path[3] == 'diagnostics' and method == 'GET':
             return 200, manager.diagnostics(manager.store.speaker(path[2]))
         if len(path) == 4 and path[:2] == ['api', 'speakers'] and ID.fullmatch(path[2]) and path[3] == 'dictionary' and method == 'GET':

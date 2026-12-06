@@ -32,6 +32,7 @@ type Player struct {
 	// SenderVolume and SpeakerVolume are an Alice patch, see VolumeHooks.
 	SenderVolume  func(db float64) bool
 	SpeakerVolume func() (db float64, ok bool)
+	metadata      metadataStore
 }
 
 func NewPlayer(ctx context.Context, clock *ptp.VirtualClock, opts codec.OutputOptions) *Player {

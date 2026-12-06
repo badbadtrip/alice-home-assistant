@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"quasarbridge/internal/llm"
+	"quasarbridge/internal/nowplaying"
 	"quasarbridge/internal/wire"
 )
 
@@ -543,5 +544,201 @@ func TestExistingNativeSessionUsesReloadedRoute(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("existing session did not change route")
 		}
+	}
+}
+
+func TestNativeDeferredLLMPreservesListenTurnAcrossFollowup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	up := make(chan wire.Frame, 32)
+	down := make(chan wire.Frame, 32)
+	n := NewNative(ctx, func(_ context.Context, _ websocket.MessageType, b []byte) error {
+		up <- wire.Decode(b, wire.ClientToServer)
+		return nil
+	}, func(_ context.Context, _ websocket.MessageType, b []byte) error {
+		down <- wire.Decode(b, wire.ServerToClient)
+		return nil
+	}, delayedRoute{release})
+	defer n.Close()
+	n.ShouldListen = true
+	n.ProgressAfter = 5 * time.Millisecond
+	n.ProgressInterval = 10 * time.Millisecond
+
+	voiceReq := func(id, text string, streamID int64) []byte {
+		return aa(&client.TClientMessage{Message: &client.TClientMessage_Event{Event: &client.TClientMessage_TEvent{
+			Header: &header.TEventHeader{MessageId: id, StreamId: new(streamID)},
+			Event: &client.TClientMessage_TEvent_VoiceInput{VoiceInput: &request.TAliceRequestProto{
+				Header:  &request.TAliceRequestProto_THeader{RequestId: new("app-" + id)},
+				Request: &request.TAliceRequestProto_TRequest{Event: &common.TEvent{Text: new(text)}},
+			}},
+		}}})
+	}
+
+	if err := n.Client(ctx, websocket.MessageBinary, voiceReq("turn-1", "первый вопрос", 23)); err != nil {
+		t.Fatal(err)
+	}
+	var firstTTS string
+	for firstTTS == "" {
+		select {
+		case f := <-up:
+			if f.Kind() == "TtsGenerate" {
+				firstTTS = f.Client.GetEvent().GetHeader().GetMessageId()
+			}
+		case <-ctx.Done():
+			t.Fatal("missing initial progress TTS")
+		}
+	}
+	feedSpeech(t, n, firstTTS, 72, false, []byte{0xf8, 0x12, 0x34, 0x56})
+	close(release)
+
+	for {
+		select {
+		case f := <-down:
+			if r := f.Server.GetEvent().GetDeferredAliceResponse(); r != nil && r.GetIsLast() {
+				if !r.GetBaseResponse().GetShouldListen() {
+					t.Fatal("deferred LLM response did not enable ShouldListen")
+				}
+				goto checkTurn1
+			}
+		case <-ctx.Done():
+			t.Fatal("missing final deferred response for turn-1")
+		}
+	}
+
+checkTurn1:
+	n.mu.Lock()
+	if n.listenTurn != "turn-1" {
+		n.mu.Unlock()
+		t.Fatalf("listenTurn=%q, want turn-1", n.listenTurn)
+	}
+	if n.abortListenTurnLocked("stale-turn") {
+		n.mu.Unlock()
+		t.Fatal("stale turn aborted active listenTurn")
+	}
+	if n.listenTurn != "turn-1" {
+		n.mu.Unlock()
+		t.Fatalf("listenTurn changed after stale abort: %q", n.listenTurn)
+	}
+	n.mu.Unlock()
+
+	for len(up) > 0 {
+		<-up
+	}
+	for len(down) > 0 {
+		<-down
+	}
+
+	// Follow-up question arrives without wake word on reused mic stream 23.
+	if err := n.Client(ctx, websocket.MessageBinary, voiceReq("turn-2", "уточнение", 23)); err != nil {
+		t.Fatal(err)
+	}
+	// Stale CancelRequest/StreamControl from turn-1 must not close turn-2's mic or abort turn-2.
+	_ = n.Client(ctx, websocket.MessageBinary, micClose("turn-1", 23))
+	audio := append(binary.BigEndian.AppendUint32(nil, 23), []byte("followup-audio")...)
+	if err := n.Client(ctx, websocket.MessageBinary, audio); err != nil {
+		t.Fatal(err)
+	}
+	sawAudio := false
+	for !sawAudio {
+		select {
+		case f := <-up:
+			if f.Kind() == "StreamControl" && f.Client.GetStreamControl().GetMessageId() == "turn-1" {
+				t.Fatal("stale turn-1 close was forwarded during turn-2")
+			}
+			if bytes.Equal(f.Raw, audio) {
+				sawAudio = true
+			}
+		case <-ctx.Done():
+			t.Fatal("follow-up mic audio was blocked")
+		}
+	}
+
+	for {
+		select {
+		case f := <-down:
+			if r := f.Server.GetEvent().GetAliceResponse(); r != nil && !r.GetResponse().GetIsStreaming() {
+				if !r.GetVoiceResponse().GetShouldListen() {
+					t.Fatal("follow-up response did not enable ShouldListen")
+				}
+				n.mu.Lock()
+				if n.listenTurn != "turn-2" {
+					n.mu.Unlock()
+					t.Fatalf("listenTurn=%q, want turn-2", n.listenTurn)
+				}
+				if !n.abortListenTurnLocked("turn-2") || n.listenTurn != "" {
+					n.mu.Unlock()
+					t.Fatal("owning turn failed to abort its listenTurn")
+				}
+				n.mu.Unlock()
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("missing final response for turn-2")
+		}
+	}
+}
+
+func TestWhatPlayingAnswersWithTrackAndSender(t *testing.T) {
+	e := &Engine{
+		AirPlay: &fakeAirPlay{connected: true, playing: true},
+		NowPlaying: func(context.Context) (*nowplaying.Info, error) {
+			return &nowplaying.Info{
+				Source: "airplay",
+				Status: nowplaying.Playing,
+				Artist: "Кино",
+				Title:  "Группа крови",
+				Sender: "iPhone Ивана",
+			}, nil
+		},
+	}
+	res, err := e.Resolve(t.Context(), "Алиса, что сейчас играет?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Сейчас играет Кино — Группа крови через AirPlay с iPhone Ивана."
+	if res.Route != "playback" || res.Answer != want {
+		t.Fatalf("got (%q, %q), want (%q, %q)", res.Route, res.Answer, "playback", want)
+	}
+}
+
+type fakeRelayHome struct {
+	room    string
+	action  string
+	message string
+}
+
+func (f *fakeRelayHome) Handle(context.Context, string) (string, error) { return "", nil }
+func (f *fakeRelayHome) RelayRoom(room string) bool                     { return room == "кухне" }
+func (f *fakeRelayHome) Relay(_ context.Context, room, msg string) error {
+	f.room, f.message = room, msg
+	return nil
+}
+func (f *fakeRelayHome) RelayPlayer(_ context.Context, room, action string) error {
+	f.room, f.action = room, action
+	return nil
+}
+
+func TestSleepTimerAndRoomPlayerRelay(t *testing.T) {
+	home := &fakeRelayHome{}
+	e := &Engine{
+		AirPlay: &fakeAirPlay{connected: true, playing: true},
+		Home:    home,
+	}
+	defer e.cancelSleepTimer()
+
+	res, err := e.Resolve(t.Context(), "Алиса, поставь паузу на кухне")
+	if err != nil || res.Route != "playback" || home.room != "кухне" || home.action != "pause" {
+		t.Fatalf("room relay: res=%+v err=%v home=%+v", res, err, home)
+	}
+
+	res, err = e.Resolve(t.Context(), "выключи музыку через 15 минут")
+	if err != nil || res.Route != "playback" || e.SleepTimerUntil() == 0 {
+		t.Fatalf("sleep set: res=%+v err=%v until=%d", res, err, e.SleepTimerUntil())
+	}
+
+	res, err = e.Resolve(t.Context(), "отмени таймер сна")
+	if err != nil || e.SleepTimerUntil() != 0 {
+		t.Fatalf("sleep cancel: res=%+v err=%v until=%d", res, err, e.SleepTimerUntil())
 	}
 }

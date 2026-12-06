@@ -41,5 +41,15 @@ scripts are left out. Every change is marked
    Measured 2026-11-14 with a temporary log (since removed): the iPhone sends the slider
    as `text/parameters` `volume: <dB>` about every 40 ms during a drag, down to -144.
 
+5. **Track metadata, cover art and sender name** (`device.go`, `audio/metadata.go`,
+   `handlers/setup.go`, `handlers/parameter.go`, `receiver.go`, `runtime.go`, `media.go`):
+   advertises `MetadataFeatures_0..2`, handles `SET_PARAMETER` for `application/x-dmap-tagged`
+   (`minm`, `asar`, `asal`), `image/*` (bounded to 512 KiB) and `text/parameters` (`progress:`),
+   records sender `name`/`model` from `SETUP`, and exposes them in `Status` and `Receiver.Cover()`.
+
+6. **Discrete speaker volume & safe ALSA write** (`handlers/get.go`, `internal/pcm/alsa_linux.go`):
+   advertises `volumeControlType: 4` in `GET /info` when speaker `VolumeHooks` are active,
+   and binds `snd_pcm_writei` with `*byte` instead of `unsafe.Pointer`.
+
 Tests for item 1 live in the bridge (`cmd/quasar-bridge`); item 3 in
 `audio/alice_patch_test.go`, item 4 in `handlers/alice_patch_test.go`. To be offered upstream; drop this copy once a release has the same call.

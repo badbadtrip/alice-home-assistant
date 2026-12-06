@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"quasarbridge/internal/nowplaying"
 	"quasarbridge/internal/playback"
 )
 
@@ -53,6 +54,42 @@ func (e *Engine) pauseAirPlay(ctx context.Context) {
 type AirPlaySwitcher interface {
 	SetEnabled(ctx context.Context, on bool) error
 	Name() string
+}
+
+func (e *Engine) whatPlayingAnswer(ctx context.Context) string {
+	var info *nowplaying.Info
+	if e.NowPlaying != nil {
+		info, _ = e.NowPlaying(ctx)
+	}
+	if info == nil {
+		return Reply("nothing_playing", "Сейчас ничего не играет.")
+	}
+	track := ""
+	switch {
+	case info.Artist != "" && info.Title != "":
+		track = info.Artist + " — " + info.Title
+	case info.Title != "":
+		track = info.Title
+	case info.Artist != "":
+		track = info.Artist
+	}
+	source := ""
+	if info.Source == "airplay" {
+		if info.Sender != "" {
+			source = " через AirPlay с " + info.Sender
+		} else {
+			source = " через AirPlay"
+		}
+	} else if info.Source == "music_assistant" {
+		source = " в Music Assistant"
+	}
+	if track != "" {
+		return "Сейчас играет " + track + source + "."
+	}
+	if source != "" {
+		return "Сейчас играет музыка" + source + "."
+	}
+	return Reply("nothing_playing", "Сейчас ничего не играет.")
 }
 
 func (e *Engine) switchAirPlay(ctx context.Context, text string) string {

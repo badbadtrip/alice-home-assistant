@@ -76,6 +76,22 @@ func (r *Receiver) SetVolume(ctx context.Context, db float64) error {
 	return control.SetVolume(ctx, db)
 }
 
+// Cover returns the latest sender-supplied artwork (contentType, bytes), if any.
+func (r *Receiver) Cover() (string, []byte) {
+	r.mu.Lock()
+	current := r.current
+	if current == nil || r.state != StateRunning {
+		r.mu.Unlock()
+		return "", nil
+	}
+	provider, ok := current.service.(interface{ Cover() (string, []byte) })
+	r.mu.Unlock()
+	if !ok {
+		return "", nil
+	}
+	return provider.Cover()
+}
+
 // SetDuck is an Alice patch: it lowers only this receiver's output by a local
 // factor (0..1, 1 restores), applied right before output, after the AirPlay
 // buffer, and never reported to the sender.

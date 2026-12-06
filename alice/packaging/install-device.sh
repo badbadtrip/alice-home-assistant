@@ -76,6 +76,7 @@ case "${1:-}" in
         # Hard-link creation is atomic and refuses a raced-in foreign hook.
         ln "$temporary_hook" "$hook"
         cmp -s "$hook" "$state/S98quasarbridge" || refuse
+        sync
         printf '%s\n' 'Installed own boot hook. Stock unchanged; reboot starts pending bridge with timed recovery.'
         ;;
     confirm)
@@ -101,6 +102,7 @@ case "${1:-}" in
         # Rename the one pending marker atomically. Whichever actor moves it
         # first owns the outcome; no persistent lock can survive lost SSH/boot.
         mv "$state/acceptance.pending" "$state/acceptance.confirmed"
+        sync
         printf '%s\n' 'Operator accepted voice cycle; automatic first-install recovery disarmed.'
         ;;
     rollback)
@@ -109,6 +111,7 @@ case "${1:-}" in
         sh "$state/S98quasarbridge" disable
         cmp -s "$target" "$state/original.cfg" || refuse
         if test -f "$state/acceptance.pending"; then mv "$state/acceptance.pending" "$state/acceptance.failed"; fi
+        sync
         printf '%s\n' 'Own bridge disabled; original configuration restored. Reboot to clear cached endpoint.'
         ;;
     *) printf '%s\n' 'usage: install-device.sh preflight|install|confirm|rollback' >&2; exit 2;;

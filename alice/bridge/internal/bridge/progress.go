@@ -87,6 +87,11 @@ func (n *Native) beginDeferred(p *nativeRequest) error {
 	// Station schedules post-speech listening from the initial stream envelope.
 	// Home replies also require listening for clarification; music may start silent media.
 	r.VoiceResponse.ShouldListen = n.ShouldListen && p.listenOnStreamStart
+	n.mu.Lock()
+	if r.VoiceResponse.ShouldListen && !p.canceled {
+		n.startListenTurnLocked(p.id)
+	}
+	n.mu.Unlock()
 	slog.Info("native_listening", "request", requestTag(p.id), "stage", "initial", "enabled", r.VoiceResponse.ShouldListen)
 	m := &server.TServerMessage{Message: &server.TServerMessage_Event{Event: &server.TServerMessage_TEvent{Header: &header.TEventHeader{MessageId: newID(), RefMessageId: p.id}, Event: &server.TServerMessage_TEvent_AliceResponse{AliceResponse: r}}}}
 	b, err := (wire.Frame{Server: m, Prefix: []byte("AAPI")}).Marshal()
@@ -115,6 +120,13 @@ func (n *Native) deferredPart(p *nativeRequest, text string, last bool) error {
 	if last {
 		silentPlayback := n.hasSilentPlayback(p)
 		base.ShouldListen = n.ShouldListen && !silentPlayback
+		n.mu.Lock()
+		if base.ShouldListen && !p.canceled {
+			n.startListenTurnLocked(p.id)
+		} else {
+			n.abortListenTurnLocked(p.id)
+		}
+		n.mu.Unlock()
 		slog.Info("native_listening", "request", requestTag(p.id), "stage", "final", "enabled", base.ShouldListen, "answer_bytes", len(text))
 		if silentPlayback {
 			voice = ""

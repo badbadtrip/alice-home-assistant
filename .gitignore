@@ -11,3 +11,4 @@ runtime.env
 id_ed25519*
 state/
 .impeccable/
+.agents/

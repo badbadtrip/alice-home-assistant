@@ -244,7 +244,7 @@ func main() {
 				return airPlay.health()
 			}
 			return nil
-		}(), "now_playing": currentTrack(ctx), "volume": volume.Load(), "alice_state": voice.Load()}
+		}(), "now_playing": currentTrack(ctx), "sleep_until": engine.SleepTimerUntil(), "volume": volume.Load(), "alice_state": voice.Load()}
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -352,6 +352,7 @@ func main() {
 		airPlayRef.Store(control)
 		engine.AirPlay = control
 		mux.Handle("GET /airplay", control)
+		mux.HandleFunc("GET /airplay/cover", control.ServeCover)
 		defer control.shutdown()
 		go control.resume()
 		go control.followAddress(30*time.Second, routeIP)
@@ -380,6 +381,9 @@ func main() {
 			}
 			go musicAssistant.Run(ctx)
 		}
+	}
+	engine.NowPlaying = func(ctx context.Context) (*nowplaying.Info, error) {
+		return currentTrack(ctx), nil
 	}
 	started := time.Now()
 	snapshot := func(ctx context.Context) metrics.Snapshot {

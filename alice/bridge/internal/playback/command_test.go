@@ -51,3 +51,38 @@ func TestCommandsAsPeopleSayThem(t *testing.T) {
 		t.Errorf("a lone filler stays: %q", got)
 	}
 }
+
+func TestWhatPlayingRecognizesTrackQuestions(t *testing.T) {
+	for _, text := range []string{"что играет", "Алиса, что сейчас играет?", "что за трек", "кто поёт", "как называется песня"} {
+		if !WhatPlaying(text) {
+			t.Errorf("WhatPlaying(%q) = false", text)
+		}
+	}
+	for _, text := range []string{"включи музыку", "поставь на паузу"} {
+		if WhatPlaying(text) {
+			t.Errorf("WhatPlaying(%q) = true", text)
+		}
+	}
+}
+
+func TestParseSleepTimerAndRoomCommand(t *testing.T) {
+	if d, cancel, status, ok := ParseSleepTimer("Алиса, выключи музыку через полчаса"); !ok || cancel || status || d.Minutes() != 30 {
+		t.Fatalf("half hour: d=%v cancel=%v status=%v ok=%v", d, cancel, status, ok)
+	}
+	if d, _, _, ok := ParseSleepTimer("поставь таймер сна на двадцать пять минут"); !ok || d.Minutes() != 25 {
+		t.Fatalf("twenty five: d=%v ok=%v", d, ok)
+	}
+	if _, cancel, _, ok := ParseSleepTimer("отмени таймер сна"); !ok || !cancel {
+		t.Fatalf("cancel failed: ok=%v cancel=%v", ok, cancel)
+	}
+	if _, _, status, ok := ParseSleepTimer("сколько осталось до выключения музыки"); !ok || !status {
+		t.Fatalf("status failed: ok=%v status=%v", ok, status)
+	}
+
+	if action, room, ok := RoomCommand("поставь паузу на кухне"); !ok || action != "pause" || room != "кухне" {
+		t.Fatalf("room command 1: action=%q room=%q ok=%v", action, room, ok)
+	}
+	if action, room, ok := RoomCommand("дальше в спальне"); !ok || action != "next" || room != "спальне" {
+		t.Fatalf("room command 2: action=%q room=%q ok=%v", action, room, ok)
+	}
+}

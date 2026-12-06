@@ -21,6 +21,8 @@ type setupStreamRequest struct {
 	ControlPort     uint16 `plist:"controlPort"`
 }
 type setupRtsp struct {
+	Name           string               `plist:"name"`
+	Model          string               `plist:"model"`
 	GroupUUID      string               `plist:"groupUUID"`
 	Streams        []setupStreamRequest `plist:"streams"`
 	TimingProtocol string               `plist:"timingProtocol"`
@@ -95,6 +97,18 @@ func (r *Rstp) OnSetupWeb(req *rtsp.Request) (*rtsp.Response, error) {
 		}
 	}
 	r.volume = r.currentVolume()
+	// Alice patch: record sender name/model from SETUP plist or client headers.
+	sender := v.Name
+	if sender == "" {
+		if names := req.Header["X-Apple-Client-Name"]; len(names) > 0 {
+			sender = names[0]
+		} else if v.Model != "" {
+			sender = v.Model
+		}
+	}
+	if sender != "" {
+		r.player.SetSender(sender)
+	}
 	if v.Streams == nil {
 		if r.server.Events != nil && len(r.eventKey) > 0 {
 			if r.eventSession == nil {

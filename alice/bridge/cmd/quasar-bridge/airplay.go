@@ -316,17 +316,52 @@ func (o *oneSound) check(ctx context.Context, airPlay interface {
 	o.airPlay, o.music = a, m
 }
 
-// now gives only the source and status: the receiver reads no track data from the
-// sender and does not know the sender's name.
 func (c *airPlayControl) now(context.Context) (*nowplaying.Info, error) {
 	state := c.receiver.Status()
+	status := ""
 	switch {
 	case state.Playing:
-		return &nowplaying.Info{Source: "airplay", Status: nowplaying.Playing}, nil
+		status = nowplaying.Playing
 	case state.Connected:
-		return &nowplaying.Info{Source: "airplay", Status: nowplaying.Paused}, nil
+		status = nowplaying.Paused
+	default:
+		return nil, nil
 	}
-	return nil, nil
+	info := &nowplaying.Info{
+		Source:     "airplay",
+		Status:     status,
+		Title:      state.Title,
+		Artist:     state.Artist,
+		Album:      state.Album,
+		Sender:     state.Sender,
+		PositionMS: state.PositionMS,
+		DurationMS: state.DurationMS,
+	}
+	if state.CoverHash != "" {
+		info.Cover = "/airplay/cover?v=" + state.CoverHash
+	}
+	return info, nil
+}
+
+func (c *airPlayControl) Cover() (string, []byte) {
+	if provider, ok := c.receiver.(interface{ Cover() (string, []byte) }); ok {
+		return provider.Cover()
+	}
+	return "", nil
+}
+
+func (c *airPlayControl) ServeCover(w http.ResponseWriter, _ *http.Request) {
+	contentType, data := c.Cover()
+	if len(data) == 0 {
+		http.NotFound(w, nil)
+		return
+	}
+	if contentType == "" {
+		contentType = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write(data)
 }
 
 // ServeHTTP handles GET /airplay?action=start|stop|status. It is GET because

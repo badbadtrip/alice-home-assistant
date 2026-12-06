@@ -13,6 +13,20 @@ export const RelayRequestSchema = z.object({
   room: z.string().trim().min(1).max(60)
 }).strict()
 
+export const RelayPlayerRequestSchema = z.object({
+  action: z.enum(['pause', 'resume', 'next', 'previous', 'stop', 'restart']),
+  room: z.string().trim().min(1).max(60)
+}).strict()
+
+export const RELAY_PLAYER_SERVICES: Record<z.infer<typeof RelayPlayerRequestSchema>['action'], string> = {
+  pause: 'media_pause',
+  resume: 'media_play',
+  next: 'media_next_track',
+  previous: 'media_previous_track',
+  stop: 'media_stop',
+  restart: 'media_previous_track'
+}
+
 export async function readSpeakers (file = ''): Promise<Speaker[]> {
   try {
     return z.array(SpeakerSchema).parse(JSON.parse(await readFile(file, 'utf8')))

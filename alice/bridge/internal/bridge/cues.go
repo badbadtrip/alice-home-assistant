@@ -188,18 +188,16 @@ func (n *Native) staleMicControlLocked(sc *stream.TStreamControl) bool {
 
 // Used before a new owner starts; correlation entries stay to block late responses.
 func (n *Native) supersedeLocked(p *nativeRequest) {
-	if n.VoiceCues == nil {
-		return
-	}
 	for _, old := range n.requests {
 		if old != p && old.speaker == p.speaker && !old.canceled {
 			old.canceled = true
 			old.cancel()
+			n.abortListenTurnLocked(old.id)
 		}
 	}
 }
 func (n *Native) registerMicrophoneLocked(p *nativeRequest) {
-	if n.VoiceCues != nil && !p.isText && p.header.StreamId != nil {
+	if !p.isText && p.header.StreamId != nil {
 		n.microphones[uint32(p.header.GetStreamId())] = p
 	}
 }

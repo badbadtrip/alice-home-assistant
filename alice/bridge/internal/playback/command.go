@@ -74,7 +74,7 @@ var commands = []struct {
 }{
 	{"next", regexp.MustCompile(`^(?:(?:включи|поставь|переключи|перейди|переключись)(?: на)? )?(?:следующий(?: трек)?|следующую(?: (?:песню|композицию))?|следующая(?: (?:песня|композиция))?|дальше|вперед)$|^переключи (?:трек|песню)$`)},
 	{"previous", regexp.MustCompile(`^(?:(?:включи|поставь|верни|переключи|перейди|переключись)(?: на)? )?(?:предыдущий(?: трек)?|предыдущую(?: (?:песню|композицию))?|предыдущая(?: (?:песня|композиция))?|назад)$`)},
-	{"pause", regexp.MustCompile(`^(?:пауза|(?:поставь|поставьте)(?: (?:музыку|песню|трек|воспроизведение))? на паузу|приостанови(?: (?:музыку|песню|трек|воспроизведение))?)$`)},
+	{"pause", regexp.MustCompile(`^(?:пауза|(?:поставь|поставьте)(?: (?:музыку|песню|трек|воспроизведение))? на паузу|(?:поставь|поставьте) паузу|приостанови(?: (?:музыку|песню|трек|воспроизведение))?)$`)},
 	{"resume", regexp.MustCompile(`^(?:(?:продолжи|продолжай|возобнови)(?: (?:музыку|песню|трек|воспроизведение))?|сними(?: (?:музыку|песню|трек))? с паузы|играй)$`)},
 	{"stop", regexp.MustCompile(`^(?:хватит|стоп|стопэ|харэ|останови(?: (?:музыку|песню|трек|воспроизведение))?|выключи (?:музыку|песню|трек|радио))$`)},
 	{"restart", regexp.MustCompile(`^(?:сначала|начни(?: (?:песню|трек|музыку))? сначала|включи(?: текущий)? (?:трек|песню) сначала|повтори (?:трек|песню))$`)},
@@ -159,6 +159,28 @@ func AirPlaySwitch(text string) (on, ok bool) {
 		return false, false
 	}
 	return m[1] != "", true
+}
+
+var whatPlayingAsk = regexp.MustCompile(`^(?:что(?: сейчас)? (?:играет|звучит)|что за (?:трек|песня|музыка|композиция)|какой(?: сейчас)? трек|какая(?: сейчас)? (?:песня|музыка|композиция)|кто(?: сейчас)? (?:поет|играет)|как называется (?:трек|песня|эта песня|этот трек))$`)
+
+// WhatPlaying recognizes questions about the currently playing track.
+func WhatPlaying(text string) bool {
+	return whatPlayingAsk.MatchString(normalize(text))
+}
+
+var roomCommandRe = regexp.MustCompile(`^(.+?) (?:на|в|во) ([^ ]+)$`)
+
+// RoomCommand splits "пауза на кухне" or "поставь паузу в спальне" into a player action and spoken room.
+func RoomCommand(text string) (action, room string, ok bool) {
+	m := roomCommandRe.FindStringSubmatch(normalize(text))
+	if m == nil {
+		return "", "", false
+	}
+	action = Command(m[1])
+	if action == "" {
+		return "", "", false
+	}
+	return action, m[2], true
 }
 
 func Command(text string) string {

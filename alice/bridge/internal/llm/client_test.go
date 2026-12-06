@@ -110,3 +110,39 @@ func TestChatSupportsToolCallsAndToolResults(t *testing.T) {
 		t.Fatalf("answer: %+v %v", msg, err)
 	}
 }
+
+func TestChatCompletionsRejectsProviderErrorAndFinishReasonError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{
+			name:    "finish_reason_error_empty",
+			payload: `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"error"}]}`,
+			want:    "finish_reason=error",
+		},
+		{
+			name:    "finish_reason_error_with_text",
+			payload: `{"choices":[{"message":{"role":"assistant","content":"partial"},"finish_reason":"error"}]}`,
+			want:    "finish_reason=error",
+		},
+		{
+			name:    "provider_error_envelope",
+			payload: `{"error":{"message":"upstream overloaded"}}`,
+			want:    "upstream overloaded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.payload))
+			}))
+			defer s.Close()
+			c := Client{BaseURL: s.URL, Model: "deepseek-chat"}
+			if _, err := c.Complete(t.Context(), []Message{{Role: "user", Content: "привет"}}, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

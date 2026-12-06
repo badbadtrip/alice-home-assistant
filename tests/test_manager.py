@@ -784,3 +784,121 @@ class MetricsStateTests(unittest.TestCase):
         self.assertEqual(state['cpus'], 4)
         self.assertIsNone(state['load_1m'])
         self.assertIsNone(service.metrics_state(value, 'other'))
+
+
+class DiagnosticsZipTests(unittest.TestCase):
+    def test_diagnostics_zip_masks_all_secrets(self):
+        import io
+        import tempfile
+        import zipfile
+        import proxy
+        import service
+
+        self.assertEqual(proxy.allowed_path('/api/diagnostics.zip', 'GET'), '/api/diagnostics.zip')
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            (state_dir / 'app.log').write_text(
+                '2026-12-06 INFO url=https://ha.local/api?token=SECRET_QTOKEN&api_key=SECRET_QKEY '
+                'Authorization: Bearer SECRET_BEARER wifi_hash=SECRET_WIFI\n',
+                encoding='utf-8',
+            )
+            config = {
+                'state_dir': tmp,
+                'ha_url': 'http://127.0.0.1:8123',
+                'ha_origin': 'http://127.0.0.1:8123',
+                'ha_token': 'SECRET_HA_TOKEN',
+                'llm_api_key': 'SECRET_LLM_KEY',
+                'ssh_key': '-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET_PEM_BODY\n-----END OPENSSH PRIVATE KEY-----',
+                'advertised_url': 'http://192.168.1.10:18081',
+            }
+            manager = service.Manager(config)
+            service.atomic_json(state_dir / 'speakers.json', [{
+                'id': 'midi-1',
+                'name': 'Миди',
+                'host': '192.168.1.50',
+                'password': 'SECRET_PASSWORD',
+                'glagol_token': 'SECRET_GLAGOL',
+                'certificate': 'SECRET_CERT',
+                'cookie': 'SECRET_COOKIE',
+                'secret': 'SECRET_FIELD',
+            }])
+            with manager.connection_lock:
+                manager.connections['midi-1'] = {
+                    'identity': '192.168.1.50',
+                    'value': {'status': 'online'},
+                }
+            manager._hf_request = lambda path, *_a, **_kw: [{'route': 'llm', 'url': 'http://x?authorization=SECRET_AUTH'}]
+            manager.bridge_get = lambda _s, path, **_kw: (
+                json.dumps({'model': 'deepseek-chat', 'api_key': 'SECRET_BRIDGE_KEY', 'wifi_hash': 'SECRET_WIFI2'})
+                if path == '/config' else json.dumps([])
+            )
+
+            raw_zip = manager.diagnostics_zip()
+            with zipfile.ZipFile(io.BytesIO(raw_zip), 'r') as zf:
+                names = set(zf.namelist())
+                self.assertIn('manifest.json', names)
+                self.assertIn('speakers.json', names)
+                self.assertIn('manager_config.json', names)
+                self.assertIn('activity.json', names)
+                self.assertIn('speakers/midi-1/bridge_config.json', names)
+                self.assertIn('logs/app.log', names)
+
+                combined = '\n'.join(zf.read(n).decode('utf-8', errors='replace') for n in names)
+                for secret in (
+                    'SECRET_QTOKEN', 'SECRET_QKEY', 'SECRET_BEARER', 'SECRET_WIFI',
+                    'SECRET_HA_TOKEN', 'SECRET_LLM_KEY', 'SECRET_PEM_BODY',
+                    'SECRET_PASSWORD', 'SECRET_GLAGOL', 'SECRET_CERT', 'SECRET_COOKIE',
+                    'SECRET_FIELD', 'SECRET_AUTH', 'SECRET_BRIDGE_KEY', 'SECRET_WIFI2',
+                ):
+                    self.assertNotIn(secret, combined)
+                self.assertIn('[REDACTED]', combined)
+
+
+class UserspaceAbiAndModelTests(unittest.TestCase):
+    def test_detect_userspace_abi_and_models(self):
+        import service
+
+        arm64_elf = b'\x7fELF\x02\x01\x01' + b'\x00' * 11 + b'\xb7\x00'
+        armhf_elf = b'\x7fELF\x01\x01\x01' + b'\x00' * 11 + b'\x28\x00'
+        self.assertEqual(service.detect_userspace_abi(arm64_elf), 'aarch64')
+        self.assertEqual(service.detect_userspace_abi(armhf_elf), 'armhf')
+        self.assertIsNone(service.detect_userspace_abi(b'not-elf'))
+
+        self.assertEqual(service.normalize_speaker_model('yandexmidi')['model'], 'station_2')
+        self.assertEqual(service.normalize_speaker_model('cucumber')['model'], 'midi')
+        self.assertEqual(service.normalize_speaker_model('cucumber')['profile'], 'midi')
+        self.assertEqual(service.normalize_speaker_model('yandexstation_2')['model'], 'max')
+
+    def test_check_rejects_armhf_userspace_even_on_aarch64_kernel(self):
+        import base64
+        import tempfile
+        import service
+
+        armhf_b64 = base64.b64encode(b'\x7fELF\x01\x01\x01' + b'\x00' * 11 + b'\x28\x00').decode('ascii')
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = service.Manager({'state_dir': tmp, 'ha_url': 'http://127.0.0.1:8123', 'ha_origin': 'http://127.0.0.1:8123'})
+            manager.ssh = lambda _s, _cmd: f'0\naarch64\nbridge_absent\nelf:{armhf_b64}\nmodel:yandexmidi\n'.encode()
+            with self.assertRaises(service.Error) as ctx:
+                manager._check({'id': 's1'}, {})
+            self.assertIn('armhf', str(ctx.exception))
+
+    def test_restart_maind_kills_and_waits_for_respawn(self):
+        import tempfile
+        import service
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = service.Manager({'state_dir': tmp, 'ha_url': 'http://127.0.0.1:8123', 'ha_origin': 'http://127.0.0.1:8123'})
+            calls = []
+            pid_reads = iter(['101', '202'])
+
+            def fake_ssh(_speaker, cmd):
+                calls.append(cmd)
+                if cmd.startswith('pidof maind'):
+                    return next(pid_reads).encode()
+                if cmd.startswith('cat /proc/101/cmdline'):
+                    return b'/system/bin/maind\x00--flag\x00'
+                return b''
+
+            manager.ssh = fake_ssh
+            self.assertTrue(manager._restart_maind({'id': 's1'}, timeout=2))
+            self.assertIn('kill 101', calls)

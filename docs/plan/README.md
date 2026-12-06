@@ -25,6 +25,8 @@
 | 8 | Сборка, релиз, журналы | [08-release-ops.md](08-release-ops.md) | дубли файлов, уровень логов, CI |
 | 9 | AirPlay: мост и панель | [09-airplay.md](09-airplay.md) | управление, приглушение, трек, наследие shairport, UI |
 | 10 | Голосовое управление AirPlay | [10-airplay-voice.md](10-airplay-voice.md) | быстрые команды без «Алисы», стоп = пауза, таймер сна, другая колонка |
+| 11 | Панель: UI/UX | [11-panel-ux.md](11-panel-ux.md) | карточка колонки, раскладка, контраст |
+| 12 | Улучшения из экосистемы (HA + DeepSeek + AirPlay) | [12-ecosystem-improvements.md](12-ecosystem-improvements.md) | follow-up DeepSeek, метаданные/команды AirPlay, ZIP-диагностика, `maind`/ABI |
 
 ## Порядок работ
 

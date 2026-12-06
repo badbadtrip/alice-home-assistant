@@ -150,9 +150,18 @@ func (c *Client) chatCompletions(ctx context.Context, messages []Message, struct
 			Message      Message `json:"message"`
 			FinishReason string  `json:"finish_reason"`
 		} `json:"choices"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		return Message{}, errors.New("invalid LLM response")
+	}
+	if result.Error != nil && strings.TrimSpace(result.Error.Message) != "" {
+		return Message{}, fmt.Errorf("LLM provider error: %s", strings.TrimSpace(result.Error.Message))
+	}
+	if len(result.Choices) > 0 && result.Choices[0].FinishReason == "error" {
+		return Message{}, errors.New("LLM provider returned finish_reason=error")
 	}
 	if len(result.Choices) == 0 || (strings.TrimSpace(result.Choices[0].Message.Content) == "" && len(result.Choices[0].Message.ToolCalls) == 0) {
 		return Message{}, errors.New("LLM returned no answer")

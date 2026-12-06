@@ -20,15 +20,16 @@ type audioLatenciesResponse struct {
 }
 
 type getInfoResponse struct {
-	AudioLatencies  []audioLatenciesResponse `plist:"audioLatencies"`
-	DeviceId        string                   `plist:"deviceID"`
-	Features        uint64                   `plist:"features"`
-	Pi              string                   `plist:"pi"`
-	Psi             string                   `plist:"psi"`
-	ProtocolVersion string                   `plist:"protocolVersion"`
-	Sdk             string                   `plist:"sdk"`
-	SourceVersion   string                   `plist:"sourceVersion"`
-	StatusFlags     uint64                   `plist:"statusFlags"`
+	AudioLatencies    []audioLatenciesResponse `plist:"audioLatencies"`
+	DeviceId          string                   `plist:"deviceID"`
+	Features          uint64                   `plist:"features"`
+	Pi                string                   `plist:"pi"`
+	Psi               string                   `plist:"psi"`
+	ProtocolVersion   string                   `plist:"protocolVersion"`
+	Sdk               string                   `plist:"sdk"`
+	SourceVersion     string                   `plist:"sourceVersion"`
+	StatusFlags       uint64                   `plist:"statusFlags"`
+	VolumeControlType uint64                   `plist:"volumeControlType,omitempty"`
 }
 
 func NewGetInfoResponse(deviceId string, features uint64, pi string,
@@ -66,6 +67,10 @@ func (r *Rstp) OnGetInfo(req *rtsp.Request) (*rtsp.Response, error) {
 		r.accessory.Pi.String(), r.accessory.Psi.String(), r.accessory.Srcvers)
 
 	responseBody.AudioLatencies[0].OutputLatencyMicros = uint64(r.player.OutputDelay / time.Microsecond)
+	if r.player.SpeakerVolume != nil {
+		// Alice patch: speaker owns discrete 0..10 volume levels.
+		responseBody.VolumeControlType = 4
+	}
 	if body, err := plist.Marshal(*responseBody, plist.AutomaticFormat); err == nil {
 		return &rtsp.Response{StatusCode: rtsp.StatusOK, Header: rtsp.Header{
 			"Content-Type": rtsp.HeaderValue{"application/x-apple-binary-plist"},

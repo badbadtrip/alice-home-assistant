@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"quasarbridge/internal/llm"
+	"quasarbridge/internal/nowplaying"
 	"quasarbridge/internal/playback"
 	"quasarbridge/internal/sendspin"
 	"quasarbridge/internal/telemetry"
@@ -28,6 +29,9 @@ type SpeakerRelay interface {
 	RelayRoom(string) bool
 	Relay(context.Context, string, string) error
 }
+type RoomPlayerRelay interface {
+	RelayPlayer(context.Context, string, string) error
+}
 type Engine struct {
 	Activity     func(telemetry.Event)
 	SystemPrompt string
@@ -38,10 +42,12 @@ type Engine struct {
 	MusicAssistant MusicAssistantPlayer
 	// AirPlay is the receiver built into the bridge; nil when it could not be set up.
 	AirPlay      AirPlayPlayer
+	NowPlaying   nowplaying.Source
 	Silencer     interface{ Silence(context.Context) error }
 	Dialogue     *dialogue.Store
 	dialogueOnce sync.Once
 	routing      atomic.Pointer[RoutingPolicy]
+	sleep        sleepState
 }
 
 func (e *Engine) dialogue() *dialogue.Store {
@@ -121,8 +127,29 @@ func (e *Engine) ResolveDecision(ctx context.Context, text string, decision Rout
 			}
 			return result, nil
 		}
+		if decision.Source == "room_player" {
+			action, room, _ := playback.RoomCommand(text)
+			if relay, ok := e.Home.(RoomPlayerRelay); ok {
+				if err := relay.RelayPlayer(ctx, room, action); err != nil {
+					result.Answer = Reply("relay_failed", "Не получилось выполнить: колонка не отвечает.")
+				} else {
+					result.Answer = Reply("home_done", "Готово.")
+				}
+				return result, nil
+			}
+			return Resolution{Route: "yandex"}, nil
+		}
+		if decision.Source == "sleep_timer" {
+			duration, cancel, status, _ := playback.ParseSleepTimer(text)
+			result.Answer = e.handleSleepTimer(duration, cancel, status)
+			return result, nil
+		}
 		if decision.Source == "airplay_switch" {
 			result.Answer = e.switchAirPlay(ctx, text)
+			return result, nil
+		}
+		if decision.Source == "what_playing" {
+			result.Answer = e.whatPlayingAnswer(ctx)
 			return result, nil
 		}
 		if decision.Source == "airplay_control" {
@@ -363,11 +390,22 @@ func (e *Engine) Decide(ctx context.Context, text string) (decision RouteDecisio
 		if room, _, found := playback.Relay(text); found && relay.RelayRoom(room) {
 			return RouteDecision{Route: "playback", Source: "relay"}
 		}
+		if _, room, found := playback.RoomCommand(text); found && relay.RelayRoom(room) {
+			if _, canPlayer := e.Home.(RoomPlayerRelay); canPlayer {
+				return RouteDecision{Route: "playback", Source: "room_player"}
+			}
+		}
+	}
+	if _, _, _, ok := playback.ParseSleepTimer(text); ok && (e.airPlayPlaying() || e.maStreaming() || e.SleepTimerUntil() > 0) {
+		return RouteDecision{Route: "playback", Source: "sleep_timer"}
 	}
 	if _, ok := playback.AirPlaySwitch(text); ok {
 		if _, can := e.AirPlay.(AirPlaySwitcher); can {
 			return RouteDecision{Route: "playback", Source: "airplay_switch"}
 		}
+	}
+	if playback.WhatPlaying(text) && (e.airPlayConnected() || e.maStreaming()) {
+		return RouteDecision{Route: "playback", Source: "what_playing"}
 	}
 	if action := playback.Command(text); action != "" {
 		switch e.controlTarget(action) {

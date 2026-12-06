@@ -1573,7 +1573,9 @@ button:active:not(:disabled){transform:scale(.97)}
       const step=direct?10:5;value=Math.max(0,Math.min(100,Math.round(value/step)*step));
       this._pendingVolumes??=new Map();
       const pending={value,until:Date.now()+8000};this._pendingVolumes.set(id,pending);
-      const ok=(direct&&await this._bridgeVolume(id,value/10))||await this._mediaAction(id,'volume_set',{volume_level:value/100});
+      const directOk=direct?await this._bridgeVolume(id,value/10):false;
+      const ok=directOk||(this._media(this._speakers.find(s=>s.id===id)??{}).available&&await this._mediaAction(id,'volume_set',{volume_level:value/100}));
+      if(!ok&&direct&&!directOk){this._stationMessages[id]='Не удалось изменить громкость: нет связи с мостом или maind.';this._note(id,this._stationMessages[id]);}
       if(!ok&&this._pendingVolumes.get(id)===pending)this._pendingVolumes.delete(id);
       this._refreshMedia();
       setTimeout(()=>{if(this._pendingVolumes.get(id)===pending){this._pendingVolumes.delete(id);this._refreshMedia();}},8000);

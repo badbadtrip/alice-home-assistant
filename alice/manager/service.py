@@ -1374,8 +1374,10 @@ class Manager:
     def _restart(self, speaker, job):
         job['stage'] = 'Перезапуск моста'
         self._restart_process(speaker)
-        if job.get('reconnect_maind'):
+        try:
             self._restart_maind(speaker)
+        except Error:
+            pass
         self._verified_health(speaker)
         self._monitor_speaker(speaker)
         return {'state': 'ready', 'message': 'Мост перезапущен и проверен.'}
@@ -1526,6 +1528,10 @@ class Manager:
         try:
             self.ssh(speaker, 'mv ' + DEVICE + '/bin/quasar-bridge' + suffix + ' ' + DEVICE + '/bin/quasar-bridge && mv ' + DEVICE + '/runtime.env' + suffix + ' ' + DEVICE + '/runtime.env && sync')
             self._restart_process(speaker)
+            try:
+                self._restart_maind(speaker)
+            except Error:
+                pass
             health = (time.sleep(5), json.loads(self.bridge_get(speaker, '/healthz', timeout=15)))[1]
             if health.get('status') != 'ok' or health.get('speaker_id') != speaker['id']:
                 raise Error('Новая версия не подтвердила идентификатор и исправность.', 502)

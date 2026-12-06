@@ -9,7 +9,7 @@ import (
 	"sync"
 )
 
-const maxCoverBytes = 512 * 1024
+const maxCoverBytes = 1024 * 1024
 
 type Metadata struct {
 	Title      string

@@ -7,7 +7,8 @@ import (
 )
 
 const (
-	rtspMaxContentLength = 128 * 1024
+	// Alice patch: allow AirPlay cover artwork payloads up to 2 MiB in SET_PARAMETER.
+	rtspMaxContentLength = 2 * 1024 * 1024
 )
 
 func readByteEqual(rb *bufio.Reader, cmp byte) error {

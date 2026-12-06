@@ -43,8 +43,8 @@ scripts are left out. Every change is marked
 
 5. **Track metadata, cover art and sender name** (`device.go`, `audio/metadata.go`,
    `handlers/setup.go`, `handlers/parameter.go`, `receiver.go`, `runtime.go`, `media.go`):
-   advertises `MetadataFeatures_0..2`, handles `SET_PARAMETER` for `application/x-dmap-tagged`
-   (`minm`, `asar`, `asal`), `image/*` (bounded to 512 KiB) and `text/parameters` (`progress:`),
+   advertises `MetadataFeatures_0..2`, raises `rtspMaxContentLength` to 2 MiB, handles `SET_PARAMETER` for `application/x-dmap-tagged`
+   (`minm`, `asar`, `asal`), `image/*` (bounded to 1 MiB) and `text/parameters` (`progress:`),
    records sender `name`/`model` from `SETUP`, and exposes them in `Status` and `Receiver.Cover()`.
 
 6. **Discrete speaker volume & safe ALSA write** (`handlers/get.go`, `internal/pcm/alsa_linux.go`):

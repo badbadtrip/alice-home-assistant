@@ -1,5 +1,9 @@
 # 0.2.1 — проверка исходников после загрузки из Git
 
+## 0.70.12 — возврат прежней регулировки громкости AirPlay
+
+- Убран параметр `volumeControlType: 4` из `GET /info` в `station-airplay`, чтобы регулировка громкости на iPhone и в Spotify работала как прежде.
+
 ## 0.70.11 — управление громкостью и плеером в UI без зависимости от `media_entity`
 
 - В карточке колонки [alice-voice-card.js](alice/ui/alice-voice-card.js) ползунок громкости и управление AirPlay/Music Assistant больше не блокируются при недоступном или невыбранном `media_entity` (`yandex_station`), если мост на колонке онлайн (`volume_push`).

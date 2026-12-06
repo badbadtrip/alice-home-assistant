@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/skrashevich/station-airplay/audio"
-	"github.com/skrashevich/station-airplay/globals"
-	"github.com/skrashevich/station-airplay/homekit"
 	"github.com/skrashevich/station-airplay/rtsp"
 )
 
@@ -107,29 +105,5 @@ func TestSetParameterParsesDMAPCoverAndProgress(t *testing.T) {
 	ct, cover := r.player.Cover()
 	if ct != "image/jpeg" || len(cover) != 4 || meta.CoverHash == "" {
 		t.Fatalf("unexpected cover: ct=%q len=%d hash=%q", ct, len(cover), meta.CoverHash)
-	}
-}
-
-func TestGetInfoAdvertisesDiscreteVolumeWhenSpeakerHooksActive(t *testing.T) {
-	acc := homekit.NewAccessory("AA:BB:CC:DD:EE:FF", "11111111-1111-1111-1111-111111111111", globals.NewFeatures(), make([]byte, 32))
-	var hooked []float64
-	withHooks := volumeHandler(t, &hooked, -15)
-	withHooks.accessory = acc
-	resp, err := withHooks.OnGetInfo(&rtsp.Request{})
-	if err != nil || resp.StatusCode != rtsp.StatusOK {
-		t.Fatalf("OnGetInfo with hooks: resp=%v err=%v", resp, err)
-	}
-	if !strings.Contains(string(resp.Body), "volumeControlType") {
-		t.Fatalf("expected volumeControlType in /info plist when speaker hooks active")
-	}
-
-	withoutHooks := volumeHandler(t, nil, 0)
-	withoutHooks.accessory = acc
-	resp2, err := withoutHooks.OnGetInfo(&rtsp.Request{})
-	if err != nil || resp2.StatusCode != rtsp.StatusOK {
-		t.Fatalf("OnGetInfo without hooks: resp=%v err=%v", resp2, err)
-	}
-	if strings.Contains(string(resp2.Body), "volumeControlType") {
-		t.Fatalf("unexpected volumeControlType in /info plist without speaker hooks")
 	}
 }
